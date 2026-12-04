@@ -1,0 +1,29 @@
+name: Import reviewed baseline
+on:
+  push:
+    paths: ['.github/workflows/import-baseline.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: cyclonecizek/ERPlanningForecast
+          ref: 01774a48893d87963fecea7584c361aaf10db84a
+          path: baseline
+          persist-credentials: false
+      - name: Import tools and data once
+        run: |
+          test ! -e pipeline
+          cp -R baseline/docs baseline/pipeline .
+          cp baseline/README.md PRODUCT_GUIDE.md
+          cp baseline/.gitignore .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f docs pipeline PRODUCT_GUIDE.md .gitignore
+          git commit -m "Import reviewed product suite and verification archive"
+          git push
