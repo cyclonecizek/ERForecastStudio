@@ -59,7 +59,7 @@ def main():
         d = parse(page)
     except Exception as e:  # noqa: BLE001
         print(f"KBDI not updated: {e}")
-        return 0
+        return 1
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(d, f, indent=1)

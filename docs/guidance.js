@@ -9,7 +9,7 @@ const SEAL_SRC = (typeof window !== "undefined" && window.SEAL_SRC) || "ussf-sea
    (LAMP, GFS, GFS-X, NBM text). Everything runs in the page.
    ============================================================ */
 /* local time: Eastern for the Cape tools; the personal page uses its location's time zone */
-const TZ = (() => { try { if (typeof window !== "undefined" && window.PAGE === "personal"){ const p = JSON.parse(localStorage.getItem("persfx:v1:prefs") || "{}"); return (p.exp && p.exp.tz) || "America/New_York"; } } catch (e) { /* fall back */ } return "America/New_York"; })();
+const TZ = (() => { try { if (typeof window !== "undefined" && window.PAGE === "personal"){ const p = JSON.parse(studioStorage.getItem("persfx:v1:prefs") || "{}"); return (p.exp && p.exp.tz) || "America/New_York"; } } catch (e) { /* fall back */ } return "America/New_York"; })();
 const H = 3600e3;
 const SITES = [
   { id:"ksc-inland", name:"KSC Inland",      point:"SLF",    stn:"KTTS", lat:28.6150, lon:-80.6945, hot:86 },
@@ -193,14 +193,6 @@ function wbgtF(tF, tdF, sw, wsKt){
   const tnwb = tw + 0.0021 * S, tg = tC + 0.0175 * S / (1 + 0.4 * u);
   return c2f(0.7*tnwb + 0.2*tg + 0.1*tC);
 }
-const Z54 = 16.46, Z200 = 60.96, Z0 = 0.03, ALPHA = 0.14;
-function windAt(z, s10, s80){
-  if (s10 == null) return null;
-  if (s80 != null) return Math.max(0, s10 + (s80 - s10) * Math.log(z/10) / Math.log(8));
-  return s10 * Math.pow(z/10, ALPHA);
-}
-function gustFactor(s10, g10){ if (s10 == null) return null; if (g10 == null || s10 < 0.5 || g10 < s10) return 1.3; return Math.min(2.5, g10 / s10); }
-function peakAt(z, sz, gf10){ if (sz == null || gf10 == null) return null; return sz * (1 + (gf10 - 1) * Math.log(10/Z0) / Math.log(z/Z0)); }
 function skyCat(pct){ if (pct == null) return null; for (const [c, a, b] of SKY) if (pct >= a && pct < b) return c; return "OVC"; }
 const COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
 function compass(d){ if (d == null) return ""; return COMPASS[Math.round(((d % 360) + 360) % 360 / 22.5) % 16]; }
@@ -1178,9 +1170,9 @@ async function releaseBody(meta, view, by){
    change code, data or the public site; the workflow still checks and publishes. Kept in this browser
    (localStorage when "remember" is ticked, otherwise for the session). */
 const GH_KEY = "erwx:gh";
-function ghToken(){ try { return (JSON.parse(localStorage.getItem(GH_KEY) || sessionStorage.getItem(GH_KEY) || "null") || {}).token || ""; } catch (e) { return ""; } }
-function ghSave(token, remember, login){ const v = JSON.stringify({ token, login: login || "", saved: Date.now() }); try { localStorage.removeItem(GH_KEY); sessionStorage.removeItem(GH_KEY); (remember ? localStorage : sessionStorage).setItem(GH_KEY, v); } catch (e) { /* storage unavailable */ } }
-function ghClear(){ try { localStorage.removeItem(GH_KEY); sessionStorage.removeItem(GH_KEY); } catch (e) { /* ignore */ } }
+function ghToken(){ try { return (JSON.parse(studioStorage.getItem(GH_KEY) || sessionStorage.getItem(GH_KEY) || "null") || {}).token || ""; } catch (e) { return ""; } }
+function ghSave(token, remember, login){ const v = JSON.stringify({ token, login: login || "", saved: Date.now() }); try { studioStorage.removeItem(GH_KEY); sessionStorage.removeItem(GH_KEY); (remember ? localStorage : sessionStorage).setItem(GH_KEY, v); } catch (e) { /* storage unavailable */ } }
+function ghClear(){ try { studioStorage.removeItem(GH_KEY); sessionStorage.removeItem(GH_KEY); } catch (e) { /* ignore */ } }
 function ghRepo(cfg){ const m = String((cfg || {}).studioRepo || "").match(/github\.com\/([^/]+)\/([^/#?]+)/); return m && m[1] !== "ORG" ? { owner:m[1], repo:m[2].replace(/\.git$/, "") } : null; }
 async function ghApi(path, opts = {}){
   const t = ghToken(); if (!t) throw Object.assign(new Error("Not connected to GitHub"), { status:0 });
@@ -1212,7 +1204,7 @@ async function showGitHubConnection(after){
   let d = document.getElementById("ghDlg"); if (d) d.remove();
   d = document.createElement("dialog"); d.id = "ghDlg";
   d.style.cssText = "width:min(560px,94vw);border:1px solid #ccd;border-radius:12px;padding:20px 22px;font:14px/1.5 system-ui,sans-serif;color:inherit;background:var(--panel,#fff)";
-  const saved = (() => { try { return JSON.parse(localStorage.getItem(GH_KEY) || sessionStorage.getItem(GH_KEY) || "null"); } catch (e) { return null; } })();
+  const saved = (() => { try { return JSON.parse(studioStorage.getItem(GH_KEY) || sessionStorage.getItem(GH_KEY) || "null"); } catch (e) { return null; } })();
   d.innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">GitHub connection</h2>
     <p style="margin:0 0 10px">With a connection, <b>Public copy</b> and <b>Withdraw</b> publish in one click: the studio opens the issue for you and shows when the workflow is done.</p>
     ${R ? `<ol style="margin:0 0 12px;padding-left:20px;font-size:13.5px">
@@ -1221,7 +1213,7 @@ async function showGitHubConnection(after){
       <li>Paste it below and press <b>Test and save</b>.</li></ol>` : `<p>Set <code>studioRepo</code> in <code>docs/site.config.json</code> first.</p>`}
     <label style="display:block;font-weight:600;margin:6px 0 4px">Token</label>
     <input id="ghTok" type="password" autocomplete="off" spellcheck="false" placeholder="${saved && saved.token ? "saved (paste a new one to replace it)" : "github_pat_…"}" style="width:100%;padding:8px 10px;border:1px solid #bbc;border-radius:8px;font:13px ui-monospace,Menlo,monospace">
-    <label style="display:flex;gap:6px;align-items:center;margin:8px 0"><input type="checkbox" id="ghRem" ${!saved || localStorage.getItem(GH_KEY) ? "checked" : ""}> Remember on this computer (otherwise until the browser closes)</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:8px 0"><input type="checkbox" id="ghRem" ${!saved || studioStorage.getItem(GH_KEY) ? "checked" : ""}> Remember on this computer (otherwise until the browser closes)</label>
     <p id="ghMsg" style="min-height:1.4em;margin:6px 0 12px;font-size:13.5px">${saved && saved.token ? `Connected${saved.login ? " as @" + saved.login : ""}.` : "Not connected."}</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="ghTest">Test and save</button><button type="button" class="btn" id="ghRemove">Remove</button><button type="button" class="btn" id="ghClose">Close</button></div>`;
   document.body.appendChild(d); d.showModal();
@@ -1470,7 +1462,7 @@ async function showSWSEditor(){
   d = document.createElement("dialog"); d.id = "swsDlg";
   const e2 = s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
   const H1 = 3600e3, now0 = Math.ceil(Date.now()/H1)*H1;
-  let saved = {}; try { saved = JSON.parse(localStorage.getItem("erwx:swsDraft") || "{}"); } catch (e) { saved = {}; }
+  let saved = {}; try { saved = JSON.parse(studioStorage.getItem("erwx:swsDraft") || "{}"); } catch (e) { saved = {}; }
   const S0 = Object.assign({ hazard:"severe", label:"", level:"elevated", headline:"", text:"", areas: SWS_AREAS.map(a => a[0]), starts: now0 - H1, expires: now0 + 23*H1, link:"" }, saved.at && Date.now() - saved.at < 6*H1 ? saved.s : {});
   if (!(S0.expires > Date.now())){ S0.starts = now0 - H1; S0.expires = now0 + 23*H1; }
   d.innerHTML = `<div class="row"><h2 class="t">Special Weather Statement or announcement</h2><button type="button" class="btn" id="swClose">Close</button></div>
@@ -1505,10 +1497,10 @@ async function showSWSEditor(){
   const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
   const draw = () => {
     $s("swLabWrap").hidden = $s("swHaz").value !== "custom";
-    const s = get(); try { localStorage.setItem("erwx:swsDraft", JSON.stringify({ at: Date.now(), s })); } catch (e) { /* ignore */ }
+    const s = get(); try { studioStorage.setItem("erwx:swsDraft", JSON.stringify({ at: Date.now(), s })); } catch (e) { /* ignore */ }
     $s("swPrev").innerHTML = swsBanner({ ...s, headline: s.headline || "Headline", starts: s.starts ? iso(s.starts) : "", expires: s.expires ? iso(s.expires) : "" }, new Date().toISOString(), $s("swBy").value.trim().toUpperCase());
   };
-  set(S0); $s("swBy").value = (typeof prefs !== "undefined" && prefs.initials) || (() => { try { return JSON.parse(localStorage.getItem("planfx:v1:prefs") || "{}").initials || ""; } catch (e) { return ""; } })();
+  set(S0); $s("swBy").value = (typeof prefs !== "undefined" && prefs.initials) || (() => { try { return JSON.parse(studioStorage.getItem("planfx:v1:prefs") || "{}").initials || ""; } catch (e) { return ""; } })();
   draw();
   d.addEventListener("input", draw); d.addEventListener("change", draw);
   /* an announcement starts at Notice; a weather hazard picked after one goes back to Elevated */
@@ -1516,7 +1508,7 @@ async function showSWSEditor(){
   $s("swLv").onclick = ev => { const b = ev.target.closest("[data-lv]"); if (!b) return; d.querySelectorAll("#swLv button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); };
   $s("swQuick").onclick = ev => { const b = ev.target.closest("[data-h]"); if (!b) return; const st = swsFromInput($s("swFrom").value) || Date.now(); $s("swTo").value = swsToInput(Math.max(st, Date.now()) + (+b.dataset.h)*H1); draw(); };
   $s("swClose").onclick = () => d.close();
-  $s("swClear").onclick = () => { try { localStorage.removeItem("erwx:swsDraft"); } catch (e) { /* ignore */ } set({ hazard:"severe", label:"", level:"elevated", headline:"", text:"", areas: SWS_AREAS.map(a => a[0]), starts: now0 - H1, expires: now0 + 23*H1, link:"" }); draw(); };
+  $s("swClear").onclick = () => { try { studioStorage.removeItem("erwx:swsDraft"); } catch (e) { /* ignore */ } set({ hazard:"severe", label:"", level:"elevated", headline:"", text:"", areas: SWS_AREAS.map(a => a[0]), starts: now0 - H1, expires: now0 + 23*H1, link:"" }); draw(); };
   const release = async (s, by, endNow) => {
     const custom = s.hazard === "custom", hz = custom ? ["custom", s.label] : (SWS_HAZARDS.find(h => h[0] === s.hazard) || ["other", "High-impact weather"]);
     const issued = Date.now();

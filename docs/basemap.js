@@ -3,11 +3,9 @@
    Web Mercator, so the CARTO / Esri tiles line up; view = { lat, lon, k } with k = pixels per degree of
    longitude. Tiles are drawn as SVG <image>s under the map's own drawing; the offline Natural Earth
    coastline stays underneath, so a map with no tiles (offline copy, blocked key, "Coastline only")
-   still works. The CARTO key is the same one the Space Coast Rainfall dashboard uses; it is sent with
-   every tile request, so it is visible to anyone who opens the page (unavoidable for a map key). */
+   still works. */
 (function(){
-  const CARTO_KEY = "cb1_4mcb_1_ac7cc0264756a5776d9ea703";
-  const carto = s => `https://basemaps.cartocdn.com/rastertiles/${s}/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
+  const carto = s => `https://basemaps.cartocdn.com/rastertiles/${s}/{z}/{x}/{y}{r}.png`;
   const CARTO_ATTR = "© OpenStreetMap contributors © CARTO";
   const STYLES = {
     voyager: { name:"Map", url: carto("voyager"), attr: CARTO_ATTR, max:19 },
@@ -18,8 +16,8 @@
     none:    { name:"Coastline only", url:null, attr:"Coastline: Natural Earth" }
   };
   const LS = "erwx:basemap";
-  const getStyle = () => { try { const s = localStorage.getItem(LS); if (s && STYLES[s]) return s; } catch (e) {} return "voyager"; };
-  const setStyle = s => { try { localStorage.setItem(LS, s); } catch (e) {} };
+  const getStyle = () => { try { const s = studioStorage.getItem(LS); if (s && STYLES[s]) return s; } catch (e) {} return "voyager"; };
+  const setStyle = s => { try { studioStorage.setItem(LS, s); } catch (e) {} };
   const D = Math.PI/180, my = la => Math.log(Math.tan(Math.PI/4 + Math.max(-85, Math.min(85, la))*D/2));
   function proj(W, H, v){
     const kr = v.k/D, y0 = my(v.lat);
@@ -58,5 +56,5 @@
     const g = L.layerGroup([L.tileLayer(s.url.replace("{r}", "{r}"), { attribution: s.attr, maxZoom: s.max, detectRetina: false })]);
     if (s.labels) g.addLayer(L.tileLayer(s.labels, { maxZoom: s.max }));
     return g; };
-  window.ERWXBase = { STYLES, CARTO_KEY, getStyle, setStyle, proj, panned, fitK, tiles, attribution, pickerHTML, bindPicker, leafletLayer };
+  window.ERWXBase = { STYLES, getStyle, setStyle, proj, panned, fitK, tiles, attribution, pickerHTML, bindPicker, leafletLayer };
 })();

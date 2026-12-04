@@ -73,7 +73,7 @@ function allRows(){
 }
 
 /* ---------- official forecasts (published CSVs, scored here) ---------- */
-const DB = { name:"erwx-verify", store:"official" };
+const DB = { name:"er-forecast-studio-verify", store:"official" };
 function idb(){ return new Promise((res, rej) => { const q = indexedDB.open(DB.name, 1); q.onupgradeneeded = () => q.result.createObjectStore(DB.store); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
 async function loadOfficialStore(){ try { const db = await idb(); V.official = await new Promise(r => { const t = db.transaction(DB.store).objectStore(DB.store).get("rows"); t.onsuccess = () => r(t.result || []); t.onerror = () => r([]); }); } catch (e) { V.official = []; } }
 async function saveOfficialStore(){ try { const db = await idb(); db.transaction(DB.store, "readwrite").objectStore(DB.store).put(V.official, "rows"); } catch (e) { /* storage unavailable */ } }
@@ -196,11 +196,11 @@ function relPicker(avail, want, g, v){
   const groups = REL_KINDS.map(([k, label]) => [label, avail.filter(sid => relKind(sid) === k).sort((a, b) => (SRC_NAME[a] || a).localeCompare(SRC_NAME[b] || b))]).filter(([, ids]) => ids.length);
   if (!groups.length) return;
   box.insertAdjacentHTML("beforeend", `<div class="relpick"><div class="rph"><b>Sources on the diagram</b><button type="button" class="lnk" id="relAuto">Default</button><button type="button" class="lnk" id="relNone">Clear</button></div>${groups.map(([label, ids]) => `<div class="rpg"><span class="mut">${label}</span>${ids.map(sid => `<label class="chip"><input type="checkbox" data-rs="${sid}" ${want.includes(sid) ? "checked" : ""}> ${SRC_NAME[sid] || sid}${g[sid][v.k] ? ` <small>${fmt(metric(g[sid][v.k], v).bss, 2)}</small>` : ""}</label>`).join("")}</div>`).join("")}<p class="mut">The number beside each source is its Brier skill score. Single models forecast only 0% or 100% for an hour, so their curve has two points; ensembles and probability guidance give the full curve.</p></div>`);
-  box.querySelectorAll("[data-rs]").forEach(cb => cb.onchange = () => { const cur = new Set(V.relSrc && V.relSrc.length ? V.relSrc : want); if (cb.checked) cur.add(cb.dataset.rs); else cur.delete(cb.dataset.rs); V.relSrc = [...cur]; try { localStorage.setItem("erwx:relSrc", JSON.stringify(V.relSrc)); } catch (e) { /* ignore */ } renderReliability(); });
-  $("relAuto").onclick = () => { V.relSrc = []; try { localStorage.removeItem("erwx:relSrc"); } catch (e) { /* ignore */ } renderReliability(); };
+  box.querySelectorAll("[data-rs]").forEach(cb => cb.onchange = () => { const cur = new Set(V.relSrc && V.relSrc.length ? V.relSrc : want); if (cb.checked) cur.add(cb.dataset.rs); else cur.delete(cb.dataset.rs); V.relSrc = [...cur]; try { studioStorage.setItem("erwx:relSrc", JSON.stringify(V.relSrc)); } catch (e) { /* ignore */ } renderReliability(); });
+  $("relAuto").onclick = () => { V.relSrc = []; try { studioStorage.removeItem("erwx:relSrc"); } catch (e) { /* ignore */ } renderReliability(); };
   $("relNone").onclick = () => { V.relSrc = ["__none"]; renderReliability(); };
 }
-try { V.relSrc = JSON.parse(localStorage.getItem("erwx:relSrc") || "[]"); } catch (e) { V.relSrc = []; }
+try { V.relSrc = JSON.parse(studioStorage.getItem("erwx:relSrc") || "[]"); } catch (e) { V.relSrc = []; }
 function renderReliability(){
   const v = VARS.find(x => x.k === V.rvar); $("relSel").innerHTML = VARS.filter(x => x.kind === "prob").map(x => `<option value="${x.k}" ${x.k === V.rvar ? "selected" : ""}>${x.label}</option>`).join("");
   const g = allRows(), avail = Object.keys(g).filter(sid => g[sid][v.k] && g[sid][v.k].n);
@@ -324,7 +324,7 @@ bind();
    section. Entries already read are remembered, so each loads once. */
 async function loadArchive(){
   if (typeof archiveEntries !== "function") return 0;
-  let seen; try { seen = new Set(JSON.parse(localStorage.getItem("erwx:arch:loaded") || "[]")); } catch (e) { seen = new Set(); }
+  let seen; try { seen = new Set(JSON.parse(studioStorage.getItem("erwx:arch:loaded") || "[]")); } catch (e) { seen = new Set(); }
   let n = 0, nl = 0;
   try {
     const es = (await archiveEntries(100)).filter(e => !seen.has(e.id) && (e.type === "planning" || e.type === "lmef"));
@@ -338,7 +338,7 @@ async function loadArchive(){
       } catch (err) { /* try again next time */ }
     }
     if (lm.length){ try { const db = await idb(); await new Promise(res => { const os = db.transaction(DB.store, "readwrite").objectStore(DB.store), g = os.get("lmef"); g.onsuccess = () => { const arr = (g.result || []).filter(x => !lm.some(y => y.id === x.id)); os.put([...arr, ...lm], "lmef"); res(); }; g.onerror = res; }); } catch (err) { /* storage unavailable */ } }
-    try { localStorage.setItem("erwx:arch:loaded", JSON.stringify([...seen].slice(-6000))); } catch (err) { /* ignore */ }
+    try { studioStorage.setItem("erwx:arch:loaded", JSON.stringify([...seen].slice(-6000))); } catch (err) { /* ignore */ }
   } catch (err) { /* no archive yet */ }
   V.archNote = n || nl ? `Loaded ${n ? `${n.toLocaleString()} rows of planning forecasts` : ""}${n && nl ? " and " : ""}${nl ? `${nl} LMEF${nl === 1 ? "" : "s"}` : ""} from the official archive.` : V.archNote || "";
   return n + nl;
@@ -535,7 +535,7 @@ function bindExposure(){
 function setMode(m){
   V.mode = m; document.body.dataset.vmode = m;
   document.querySelectorAll("#vMode button").forEach(b => b.setAttribute("aria-pressed", b.dataset.m === m));
-  try { localStorage.setItem("erwx:verifyMode", m); } catch (e) { /* ignore */ }
+  try { studioStorage.setItem("erwx:verifyMode", m); } catch (e) { /* ignore */ }
   if (m === "exposure") prefetchExposureObs().then(renderExposure);
   if (m === "launch") Promise.all([loadLaunchStore(), loadLaunchObs()]).then(prefetchLaunchObs).then(renderLaunch);
 }
@@ -595,8 +595,8 @@ function addLaunchObsCSV(text){
   }
   saveLaunchObs(); return n;
 }
-try { LM.calls = JSON.parse(localStorage.getItem("erwx:lmefCalls") || "{}"); } catch (e) { LM.calls = {}; }
-const saveCalls = () => { try { localStorage.setItem("erwx:lmefCalls", JSON.stringify(LM.calls)); } catch (e) { /* ignore */ } };
+try { LM.calls = JSON.parse(studioStorage.getItem("erwx:lmefCalls") || "{}"); } catch (e) { LM.calls = {}; }
+const saveCalls = () => { try { studioStorage.setItem("erwx:lmefCalls", JSON.stringify(LM.calls)); } catch (e) { /* ignore */ } };
 async function loadLaunchStore(){ try { const db = await idb(); LM.recs = await new Promise(r => { const t = db.transaction(DB.store).objectStore(DB.store).get("lmef"); t.onsuccess = () => r(t.result || []); t.onerror = () => r([]); }); } catch (e) { LM.recs = []; } LM.recs.sort((a, b) => b.issued - a.issued); }
 async function saveLaunchStore(){ try { const db = await idb(); db.transaction(DB.store, "readwrite").objectStore(DB.store).put(LM.recs, "lmef"); } catch (e) { /* storage unavailable */ } }
 const dayKeys = (a, b) => { const out = []; for (let t = Math.floor(a/H)*H; t < b; t += H){ const k = new Date(t).toISOString().slice(0, 10).replace(/-/g, ""); if (!out.includes(k)) out.push(k); } return out; };
@@ -763,4 +763,4 @@ async function ingestPublished(){
     return { np, ne, n: arr.length };
   } catch (e) { return { np:0, ne:0, n:0 }; }
 }
-loadExposureStore().then(ingestPublished).then(async r => { if (r && (r.np || r.ne)){ await Promise.all([prefetchOfficialObs(), prefetchExposureObs()]); renderAll(); } }).then(() => { let m = "planning"; try { m = localStorage.getItem("erwx:verifyMode") || (location.hash === "#exposure" ? "exposure" : "planning"); } catch (e) { /* ignore */ } if (location.hash === "#exposure") m = "exposure"; setMode(m); });
+loadExposureStore().then(ingestPublished).then(async r => { if (r && (r.np || r.ne)){ await Promise.all([prefetchOfficialObs(), prefetchExposureObs()]); renderAll(); } }).then(() => { let m = "planning"; try { m = studioStorage.getItem("erwx:verifyMode") || (location.hash === "#exposure" ? "exposure" : "planning"); } catch (e) { /* ignore */ } if (location.hash === "#exposure") m = "exposure"; setMode(m); });

@@ -11,7 +11,7 @@ const DEMO = /[?&]demo=1\b/.test(location.search) || !!window.FORCE_DEMO;
 const LSM = "mwpfx:v1";
 const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const p2 = n => String(n).padStart(2, "0");
-const store = { get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* full */ } } };
+const store = draftStore;
 
 /* ---------- products ---------- */
 const PROD = {
@@ -115,41 +115,6 @@ const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","
 const dateLabel = () => { const [y, mo, d] = (M.date || todayLocal()).split("-").map(Number); return `${p2(d)}-${MON[mo - 1]}-${String(y).slice(2)}`; };
 
 /* ---------- TAF parsing ---------- */
-const WX_TOK = /^(\+|-|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)*$/;
-function parseTAF(text, refYear, refMonth){
-  const toks = String(text || "").replace(/=/g, " ").split(/\s+/).filter(Boolean);
-  if (!toks.length) return null;
-  let i = 0; if (toks[i] === "TAF") i++; if (toks[i] === "AMD" || toks[i] === "COR") i++;
-  const stn = toks[i++]; if (!/^[A-Z]{4}$/.test(stn || "")) return null;
-  let issue = null; if (/^\d{6}Z$/.test(toks[i] || "")){ issue = toks[i]; i++; }
-  const vp = toks[i] && toks[i].match(/^(\d{2})(\d{2})\/(\d{2})(\d{2})$/); if (!vp) return null; i++;
-  const ref = refYear && refMonth ? { y:refYear, m:refMonth } : (() => { const d = new Date(); return { y:d.getUTCFullYear(), m:d.getUTCMonth() + 1 }; })();
-  const at = (dd, hh, mm) => { let t = Date.UTC(ref.y, ref.m - 1, +dd, +hh, +(mm || 0)); const now = Date.UTC(ref.y, ref.m - 1, 15); if (t - now > 20*86400e3) t = Date.UTC(ref.y, ref.m - 2, +dd, +hh, +(mm || 0)); if (now - t > 20*86400e3) t = Date.UTC(ref.y, ref.m, +dd, +hh, +(mm || 0)); return t; };
-  const from = at(vp[1], vp[2]), to = at(vp[3], vp[4]);
-  const groups = []; let cur = { type:"BASE", a:from, b:to, raw:[] }; groups.push(cur);
-  for (; i < toks.length; i++){
-    const t = toks[i];
-    let m;
-    if ((m = t.match(/^FM(\d{2})(\d{2})(\d{2})$/))){ cur = { type:"FM", a:at(m[1], m[2], m[3]), b:to, raw:[t] }; groups.push(cur); continue; }
-    if (t === "BECMG" || t === "TEMPO" || /^PROB\d{2}$/.test(t)){
-      const pr = /^PROB/.test(t) ? t : null; let type = pr ? "PROB" : t; let j = i + 1;
-      if (pr && toks[j] === "TEMPO"){ type = "TEMPO"; j++; }
-      const w = toks[j] && toks[j].match(/^(\d{2})(\d{2})\/(\d{2})(\d{2})$/);
-      if (w){ cur = { type, a:at(w[1], w[2]), b:at(w[3], w[4]), raw:[t], prob:pr }; groups.push(cur); i = j; continue; }
-    }
-    cur.raw.push(t);
-    if ((m = t.match(/^(VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?KT$/))){ cur.wind = { d: m[1] === "VRB" ? null : +m[1], s:+m[2], g: m[3] ? +m[3] : null, vrb: m[1] === "VRB", raw:t }; continue; }
-    if (/^\d{4}$/.test(t) && !/^\d{4}\/\d{4}$/.test(t)){ cur.vis = +t; continue; }
-    if ((m = t.match(/^(P)?(\d+)(?:\/(\d))?SM$/))){ const v = m[3] ? +m[2]/+m[3] : +m[2]; cur.vis = m[1] ? 9999 : Math.round(v*1609.34); continue; }
-    if ((m = t.match(/^(\d)\s*$/))) continue;
-    if ((m = t.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3})(CB|TCU)?$/))){ (cur.sky = cur.sky || []).push({ c:m[1], h:+m[2]*100, cb:m[3] || "" }); continue; }
-    if (/^(SKC|NSC|CLR|NCD)$/.test(t)){ cur.sky = []; cur.skyClear = t; continue; }
-    if ((m = t.match(/^QNH(\d{4})INS$/))){ cur.qnh = +m[1]/100; continue; }
-    if (t === "NSW"){ cur.wx = []; cur.nsw = true; continue; }
-    if (t !== "AMD" && t !== "NOT" && t !== "SKED" && !/^T[XN]/.test(t) && WX_TOK.test(t) && t.length >= 2){ (cur.wx = cur.wx || []).push(t); continue; }
-  }
-  return { stn, issue, from, to, groups };
-}
 /* prevailing conditions for an hour [t, t+1h): base, then FM (replaces all) and BECMG (replaces what it gives) */
 function stateAt(taf, t){
   if (!taf) return null;
@@ -258,7 +223,7 @@ function stationTAF(){
   /* the TAF generator's draft for the station when it covers this block, else the latest issued TAF */
   const draft = store.get(`taffx:v1:draft:${PR().stn}`, null), br = blockRange();
   const ref = new Date(br.a), y = ref.getUTCFullYear(), mo = ref.getUTCMonth() + 1;
-  const dT = draft && draft.text ? parseTAF(draft.text, y, mo) : null, iT = G.alts[PR().stn] ? parseTAF(G.alts[PR().stn], y, mo) : null;
+  const dT = draft && draft.text ? parseTAF(draft.text, ref) : null, iT = G.alts[PR().stn] ? parseTAF(G.alts[PR().stn], ref) : null;
   const covers = t => t && t.from <= br.a && t.to >= br.b - H;
   let use = null;
   if (M.tafSrc === "draft") use = dT ? ["draft", draft.text, dT] : null;
@@ -407,9 +372,9 @@ function renderProduct(){
   $("preview").innerHTML = html;
 }
 function altBox(id){
-  const txt = M.altPaste[id] || G.alts[id] || "", br = blockRange(), ref = new Date(br.a), T = parseTAF(txt, ref.getUTCFullYear(), ref.getUTCMonth() + 1);
+  const txt = M.altPaste[id] || G.alts[id] || "", br = blockRange(), ref = new Date(br.a), T = parseTAF(txt, ref);
   const lines = txt.replace(/\s+(FM\d{6}|BECMG|TEMPO|PROB\d{2})/g, "\n$1").split("\n").map(s => s.trim()).filter(Boolean);
-  const gcat = l => { const g = parseTAF((l.startsWith("TAF") ? l : `TAF ${id} 010000Z 0100/0200 ${l}`), ref.getUTCFullYear(), ref.getUTCMonth() + 1); return g ? category(stateAt(g, g.from)) : null; };
+  const gcat = l => { const g = parseTAF((l.startsWith("TAF") ? l : `TAF ${id} 010000Z 0100/0200 ${l}`), ref); return g ? category(stateAt(g, g.from)) : null; };
   const strip = T ? (() => { const cells = []; for (let t = br.a; t < br.b; t += H){ const st = stateAt(T, t); const c = t >= T.from && t < T.to ? category(st) : null; cells.push(`<i title="${zH(t)}Z ${c || "outside the TAF"}" style="background:${c ? catColor(c) : "transparent"}"></i>`); } return `<div class="cstrip">${cells.join("")}<span>${zH(br.a)}Z–${zH(br.b)}Z</span></div>`; })() : "";
   return `<div class="alt"><div class="ah">${id}</div>${strip}<pre>${lines.map(l => { const c = l.startsWith("TEMPO") || l.startsWith("PROB") ? gcat(l.replace(/^(TEMPO|PROB\d{2}( TEMPO)?)\s+\d{4}\/\d{4}\s*/, "")) : gcat(l.replace(/^TAF\s+(AMD\s+|COR\s+)?[A-Z]{4}\s+\d{6}Z\s+\d{4}\/\d{4}\s*/, "").replace(/^FM\d{6}\s*/, "").replace(/^BECMG\s+\d{4}\/\d{4}\s*/, "")); return `<span class="cb sm" style="background:${catColor(c)}">${c || "–"}</span> ${esc(l)}`; }).join("\n") || "<span class=\"mut\">No TAF</span>"}</pre></div>`;
 }
@@ -541,11 +506,11 @@ async function pdfMWP(){
       if (!id) return; const xx = X0 + j*(colW + 6); const txt = M.altPaste[id] || G.alts[id] || "";
       rect(xx, y, colW, 13, GREY); text(id, xx + colW/2, y + 9.5, 8.5, { bold:true, align:"c" });
       const lines = txt.replace(/\s+(FM\d{6}|BECMG|TEMPO|PROB\d{2})/g, "\n$1").split("\n").map(s => s.trim()).filter(Boolean);
-      let yy = y + 22; const T = parseTAF(txt, ref.getUTCFullYear(), ref.getUTCMonth() + 1);
+      let yy = y + 22; const T = parseTAF(txt, ref);
       if (T){ const n = Math.round((m.br.b - m.br.a)/H), cwid = Math.min(14, (colW - 70)/n); for (let q = 0; q < n; q++){ const t = m.br.a + q*H, c = t >= T.from && t < T.to ? category(stateAt(T, t)) : null; if (c) rect(xx + 4 + q*cwid, yy - 6, cwid - 1, 5, hex(catColor(c))); } text(`${zH(m.br.a)}Z-${zH(m.br.b)}Z category`, xx + 8 + n*cwid, yy - 1.5, 6, { color:[90,100,110] }); yy += 7; }
       for (const l of lines){
         const body = l.replace(/^TAF\s+(AMD\s+|COR\s+)?[A-Z]{4}\s+\d{6}Z\s+\d{4}\/\d{4}\s*/, "").replace(/^FM\d{6}\s*/, "").replace(/^BECMG\s+\d{4}\/\d{4}\s*/, "").replace(/^(TEMPO|PROB\d{2}( TEMPO)?)\s+\d{4}\/\d{4}\s*/, "");
-        const g = parseTAF(`TAF ${id} 010000Z 0100/0200 ${body}`, ref.getUTCFullYear(), ref.getUTCMonth() + 1), c = g ? category(stateAt(g, g.from)) : null;
+        const g = parseTAF(`TAF ${id} 010000Z 0100/0200 ${body}`, ref), c = g ? category(stateAt(g, g.from)) : null;
         if (c){ rect(xx + 2, yy - 6.5, 22, 8, hex(catColor(c))); text(c, xx + 13, yy, 5.5, { bold:true, color:[255,255,255], align:"c" }); }
         const words = l.split(" "); let ln = "", first = true;
         for (const wd of words){ const t2 = ln ? ln + " " + wd : wd; if (textW(t2, 6.8, false) > colW - 32 && ln){ text(ln, xx + 27, yy, 6.8); yy += 8.5; ln = wd; first = false; } else ln = t2; }

@@ -15,10 +15,7 @@ const HOOKS = (typeof window !== "undefined" && (window.EDITOR_HOOKS = window.ED
 const PLANNING_PARAMS = PARAMS.map(p => ({ ...p }));
 /* rows the forecaster has switched off: kept out of the table, graphs list and products (the CSV keeps every column) */
 const shownParams = () => { const h = (typeof prefs !== "undefined" && prefs.hideRows) || []; return h.length ? PARAMS.filter(p => !h.includes(p.k)) : PARAMS; };
-const store = {
-  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
-};
+const store = draftStore;
 const DEMO = /[?&]demo=1\b/.test(location.search) || !!(typeof window !== "undefined" && window.FORCE_DEMO);
 
 /* ============================================================
@@ -478,12 +475,12 @@ function applyConv(o, g, rows, ed, probs){
   });
   return info;
 }
-function readFOR(){ try { const r = JSON.parse(localStorage.getItem(FOR_KEY) || "null"); return r && r.v === 1 && Date.now() - r.saved < FOR_MAX_AGE ? r : null; } catch (e) { return null; } }
+function readFOR(){ try { const r = JSON.parse(studioStorage.getItem(FOR_KEY) || "null"); return r && r.v === 1 && Date.now() - r.saved < FOR_MAX_AGE ? r : null; } catch (e) { return null; } }
 let forT = null;
 function saveFOR(published){
   if (!IS_PLANNING || !S.rows || !S.rows.length) return;
   clearTimeout(forT);
-  forT = setTimeout(() => { try { const rec = buildFOR(published); if (rec) localStorage.setItem(FOR_KEY, JSON.stringify(rec)); } catch (e) { /* storage full or unavailable */ } }, published ? 0 : 1200);
+  forT = setTimeout(() => { try { const rec = buildFOR(published); if (rec) studioStorage.setItem(FOR_KEY, JSON.stringify(rec)); } catch (e) { /* storage full or unavailable */ } }, published ? 0 : 1200);
 }
 /* the planning forecast's official values and their change from guidance, hour by hour, for every point */
 function buildFOR(published){
@@ -561,7 +558,7 @@ function planCarryFor(sid, g){
    by more than the consistency thresholds since that issue, the cell is flagged for a fresh look. */
 const PREV_KEY = "erwx:prevpub:v1", NUDGE_BETA = { t:1, td:1, sky:0.7, s54:0.7, g54:0.7, s200:0.7, g200:0.7, pp:0.6, lt:0.6 };
 function prevIssued(){
-  let a = null; try { a = JSON.parse(localStorage.getItem(PREV_KEY) || "null"); } catch (e) { a = null; }
+  let a = null; try { a = JSON.parse(studioStorage.getItem(PREV_KEY) || "null"); } catch (e) { a = null; }
   const b = S.prevArchive || null;
   const ok = r => r && r.v === 1 && r.published && Date.now() - r.published < 72*H;
   return [a, b].filter(ok).sort((x, y) => y.published - x.published)[0] || null;
@@ -3091,7 +3088,7 @@ async function doPublish(){
   keepForVerification(list, issued, by);
   if (IS_PLANNING){
     saveFOR(issued);
-    try { const rec = buildFOR(issued); if (rec){ rec.by = by || ""; localStorage.setItem(PREV_KEY, JSON.stringify(rec));
+    try { const rec = buildFOR(issued); if (rec){ rec.by = by || ""; studioStorage.setItem(PREV_KEY, JSON.stringify(rec));
       /* the official archive (with a GitHub connection): the planning CSV for verification, and the forecast record for nudging */
       archiveOfficial({ type:"planning", title:"Daily Planning Forecast", subtitle: list.map(([st]) => st.name).join(", "), issued, forecaster: by || "" },
         { csv: csvFor(list, issued, by, false), for: rec }); } } catch (e) { /* storage full */ }
@@ -3199,11 +3196,20 @@ td.mut{color:#9AA6B0}.hd{display:flex;gap:14px;align-items:center;margin-bottom:
 function keepForVerification(list, issued, by){
   try {
     const text = csvFor(list, issued, by, true), kind = BURN ? null : EXPO ? "exposure" : LMEF ? null : "planning"; if (!kind) return;
-    const q = indexedDB.open("erwx-verify", 1);
+    const provenance = structuredClone({
+      retrieved: S.fetchedAt, demo: DEMO, by, enabled:prefs.enabled, weight:prefs.weight,
+      groups:prefs.grpSrc, autoEnabled:prefs.autoW !== false, autoWeights:AUTO_W,
+      sources:Object.fromEntries(list.map(([site]) => [site.id, (S.raw[site.id] || []).map(([def, members, extra]) =>
+        ({id:def.id, run:extra?.run ?? null, members:members.length}))]))
+    });
+    const q = indexedDB.open("er-forecast-studio-verify", 1);
+    const failed = () => { toast("Could not save the verification copy. Downloading a recovery file."); download(new Blob([text], {type:"text/csv"}), "Verification_"+issued+".csv"); };
+    q.onerror = failed;
     q.onupgradeneeded = () => q.result.createObjectStore("official");
     q.onsuccess = () => {
       const db = q.result, tx = db.transaction("official", "readwrite"), os = tx.objectStore("official"), g = os.get("published");
-      g.onsuccess = () => { const arr = (g.result || []).filter(x => Date.now() - x.t < 120*86400e3); arr.push({ kind, t:issued, name:`${FILE_BASE()}${issued}`, text }); os.put(arr, "published"); };
+      tx.onabort = failed; tx.oncomplete = () => db.close();
+      g.onsuccess = () => { const arr = (g.result || []).filter(x => Date.now() - x.t < 120*86400e3); arr.push({ kind, t:issued, name:`${FILE_BASE()}${issued}`, text, provenance }); os.put(arr, "published"); };
     };
   } catch (e) { /* storage unavailable; the CSV can still be loaded by hand */ }
 }
@@ -3894,7 +3900,7 @@ async function loadAll(){
       const x = res[d.id];
       const why = (res._status || {})[d.id];
       if (!x || !Object.keys(x.per).length){ S.status[d.id] = { err: why || "not in this run" }; continue; }
-      SITES.forEach(s => { const p = x.per[s.id]; if (p) addSrc(s.id, d, p.members, p.iv ? { iv:p.iv, run:x.run } : null); });
+      SITES.forEach(s => { const p = x.per[s.id]; if (p) addSrc(s.id, d, p.members, { iv:p.iv, run:x.run }); });
       const ageH = (Date.now() - x.run)/H;
       S.status[d.id] = { ok:true, note: `${pad2(new Date(x.run).getUTCHours())}Z ${/tl$/.test(d.id) ? "newest" : "run"}${x.n > 1 ? `, ${x.n} ${/tl$/.test(d.id) ? "runs" : "members"}` : ""}${d.id === "refsm" && x.n && x.n < 5 ? " (some members missing)" : ""}${ageH > 13 ? ` · ${Math.round(ageH)} h old` : ""}` };
     }
@@ -4105,7 +4111,7 @@ function bind(){
     $("qpfStart").onchange = e => { prefs.qpfStart = e.target.value; savePrefs(); renderAll(); };
     $("qpfReset").onclick = () => { delete prefs.qpfPct; delete prefs.qpfStart; savePrefs(); showQ(); renderAll(); };
   }
-  if (EXPO) document.querySelectorAll('.pagenav a[data-page="verify"]').forEach(a => { a.href = "verify.html#exposure"; a.addEventListener("click", () => { try { localStorage.setItem("erwx:verifyMode", "exposure"); } catch (e) { /* ignore */ } }); });
+  if (EXPO) document.querySelectorAll('.pagenav a[data-page="verify"]').forEach(a => { a.href = "verify.html#exposure"; a.addEventListener("click", () => { try { studioStorage.setItem("erwx:verifyMode", "exposure"); } catch (e) { /* ignore */ } }); });
   const lb = document.getElementById("linkBar");
   if (lb){
     lb.addEventListener("change", ev => {
@@ -4376,17 +4382,17 @@ async function loadKBDI(){
   if (!best || best.date < stale){
     /* the FFS county table through the r.jina.ai reader (FDACS doesn't let other sites read it directly) */
     try {
-      let c = null; try { c = JSON.parse(localStorage.getItem("burnfx:kbdi") || "null"); } catch (e) { c = null; }
+      let c = null; try { c = JSON.parse(studioStorage.getItem("burnfx:kbdi") || "null"); } catch (e) { c = null; }
       let d = c && Date.now() - c.at < 3600e3 ? c.d : null;
       if (!d){
         const t = await fetch("https://r.jina.ai/" + FFS_URL, { signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
         const dm = t.match(/KBDI Summary for ([A-Za-z]+) (\d{1,2}), (\d{4})/), row = t.match(/\|\s*Brevard\s*\|\s*(\d+)\s*\|\s*(-?\d+)\s*\|\s*(\d+)\s*\/\s*(\d+)\s*\|/);
-        if (dm && row){ const mon = MONTHS.findIndex(m => m.toLowerCase() === dm[1].slice(0, 3).toLowerCase()); d = { kbdi:+row[1], change:+row[2], min:+row[3], max:+row[4], date:`${dm[3]}-${pad2(mon + 1)}-${pad2(+dm[2])}`, county:"Brevard" }; try { localStorage.setItem("burnfx:kbdi", JSON.stringify({ at:Date.now(), d })); } catch (e) { /* ignore */ } }
+        if (dm && row){ const mon = MONTHS.findIndex(m => m.toLowerCase() === dm[1].slice(0, 3).toLowerCase()); d = { kbdi:+row[1], change:+row[2], min:+row[3], max:+row[4], date:`${dm[3]}-${pad2(mon + 1)}-${pad2(+dm[2])}`, county:"Brevard" }; try { studioStorage.setItem("burnfx:kbdi", JSON.stringify({ at:Date.now(), d })); } catch (e) { /* ignore */ } }
       }
       if (d && (!best || d.date > best.date)) best = d;
     } catch (e) { /* use what we have */ }
   }
-  KBDI = best ? { state:"ok", value:+best.kbdi, date:best.date, county:best.county || "Brevard", min:best.min, max:best.max } : { state:"none" };
+  KBDI = best ? { state:"ok", value:+best.kbdi, stale:best.date < stale, saved:best.saved, date:best.date, county:best.county || "Brevard", min:best.min, max:best.max } : { state:"none" };
   OLC = null; if (BURN) renderOutlook();
 }
 /* one day of the Keetch-Byram (1968) equation: rain first (the first 0.20 in of a rain spell is absorbed,
@@ -4563,7 +4569,7 @@ function renderOutlook(){
   const el = $("outlook"); if (!el || burnView() !== "outlook") return;
   const c = olCfg();
   if (document.activeElement && !el.contains(document.activeElement)){ $("olA").value = c.wA; $("olB").value = c.wB; $("olN").value = c.minH; $("olK").value = c.kbdi; $("olR").value = c.annRain; }
-  $("olKNote").textContent = KBDI.state === "ok" ? `FFS ${KBDI.county} County ${KBDI.value} on ${KBDI.date}${KBDI.min != null ? ` (county range ${KBDI.min}–${KBDI.max})` : ""}` : KBDI.state === "loading" ? "looking for the FFS value…" : "FFS value not available: type today's KBDI";
+  $("olKNote").textContent = KBDI.state === "ok" ? `FFS ${KBDI.county} County ${KBDI.value} on ${KBDI.date}${KBDI.stale ? " (stale report)" : ""}${KBDI.saved ? " · retrieved " + new Date(KBDI.saved).toLocaleString() : ""}${KBDI.min != null ? ` (county range ${KBDI.min}–${KBDI.max})` : ""}` : KBDI.state === "loading" ? "looking for the FFS value…" : "FFS value not available: type today's KBDI";
   $("olK").placeholder = KBDI.state === "ok" ? `FFS ${KBDI.value}` : "FFS";
   const sp = $("olSpot");
   sp.className = "olspot" + (SPOT.list.length ? " on" : "");

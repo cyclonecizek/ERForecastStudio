@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { execFileSync } from 'node:child_process';
+const parse = runInNewContext(readFileSync('docs/taf-parser.js','utf8')+'\nparseTAF');
+const taf = parse('TAF KTTS 311730Z 3118/0118 09010KT 1 1/2SM BR BKN008 FM010200 P6SM TEMPO 0105/0107 1/4SM FG', new Date('2027-01-01T03:00Z'));
+assert.equal(new Date(taf.from).toISOString(), '2026-12-31T18:00:00.000Z');
+assert.equal(new Date(taf.to).toISOString(), '2027-01-01T18:00:00.000Z');
+assert.equal(taf.groups[0].vis,2414);
+assert.equal(taf.groups[2].vis,402);
+assert.equal(new Date(taf.groups[1].a).getUTCMonth(),0);
+const cases = [[16.46,3,4,5],[60.96,30,45,55],[16.46,12,null,20],[60.96,null,null,null],[16.46,0,3,null]];
+const wind = runInNewContext(readFileSync('docs/wind.js','utf8')+'\n({windAt,peakAt,gustFactor})');
+const py = 'import json,sys; from pipeline.verify import wind_at,peak_at,gust_factor; print(json.dumps([peak_at(z,wind_at(z,t,e),gust_factor(t,g)) for z,t,e,g in json.loads(sys.argv[1])]))';
+const expected = JSON.parse(execFileSync('python',['-c',py,JSON.stringify(cases)]));
+cases.forEach(([z,t,e,g],i) => {
+  const actual = wind.peakAt(z,wind.windAt(z,t,e),wind.gustFactor(t,g));
+  if (expected[i] === null) assert.equal(actual,null);
+  else assert.ok(Math.abs(actual-expected[i])<1e-8);
+});

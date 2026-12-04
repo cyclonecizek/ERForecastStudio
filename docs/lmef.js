@@ -35,13 +35,13 @@ async function fetchLaunches(){
   let j = null;
   try { j = await getJSON(`${DATA_BASE}data/launches.json?ts=${Date.now()}`, 8000); } catch (e) { j = null; }
   if (!j || !j.results){
-    const c = (() => { try { return JSON.parse(localStorage.getItem("lmef:ll2") || "null"); } catch (e) { return null; } })();
+    const c = (() => { try { return JSON.parse(studioStorage.getItem("lmef:ll2") || "null"); } catch (e) { return null; } })();
     if (c && Date.now() - c.t < 3600e3) j = c.j;
     else {
       try {
         j = await getJSON("https://ll.thespacedevs.com/2.2.0/launch/upcoming/?location__ids=12,27&limit=15", 15000);
         if (!j || !(j.results || []).length) j = await getJSON("https://ll.thespacedevs.com/2.2.0/launch/upcoming/?limit=40", 15000);
-        try { localStorage.setItem("lmef:ll2", JSON.stringify({ t:Date.now(), j })); } catch (e) {}
+        try { studioStorage.setItem("lmef:ll2", JSON.stringify({ t:Date.now(), j })); } catch (e) {}
       }
       catch (e) { j = c ? c.j : null; }
     }
@@ -247,7 +247,7 @@ function keepLMEFForVerify(){
       issued:iss, by:(prefs.initials || "").toUpperCase(), liftoff:{ h:lim.h || 200, kind:lim.kind || "peak", op:lim.op || ">", v:lim.v, unit:lim.unit || "kt" }, ftp:!!L.ftp,
       windows:(L.windows || []).map((w, i) => { const D = dayData(i), d = derive(i) || {}; return { i, a:w.a, b:w.b, pov: D.trend && D.povB != null ? D.povB : D.pov, concerns:D.concerns || "",
         rules:Object.fromEntries((d.ranks || []).map(([k, v]) => [k, Math.round(v)])) }; }) };
-    const q = indexedDB.open("erwx-verify", 1);
+    const q = indexedDB.open("er-forecast-studio-verify", 1);
     q.onupgradeneeded = () => q.result.createObjectStore("official");
     q.onsuccess = () => { const os = q.result.transaction("official", "readwrite").objectStore("official"), g = os.get("lmef");
       g.onsuccess = () => { const arr = (g.result || []).filter(x => x.id !== rec.id && Date.now() - x.issued < 400*86400e3); arr.push(rec); os.put(arr, "lmef"); }; };
@@ -755,7 +755,7 @@ async function docxLMEF(logo, seal){
     const cy = Math.round(hIn*914400), cx = Math.round(cy*(im.rw && im.rh ? im.rw/im.rh : 1));
     return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="${name}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${n}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
   };
-  const sealIm = seal ? await imageBytes(SEAL_SRC, localStorage.getItem("lmef:seal")) : null;
+  const sealIm = seal ? await imageBytes(SEAL_SRC, studioStorage.getItem("lmef:seal")) : null;
   if (sealIm && seal){ sealIm.rw = seal.rw; sealIm.rh = seal.rh; }
   const logoIm = logo && logo.png ? { bytes:logo.png, ext:"png", rw:logo.rw, rh:logo.rh } : null;
   /* header: seal | title, mission, issued, valid (every window still ahead) | logo */
@@ -816,14 +816,14 @@ async function docxLMEF(logo, seal){
 let SEAL_IMG;
 async function loadSeal(){
   try {
-    const d = localStorage.getItem("lmef:seal");
+    const d = studioStorage.getItem("lmef:seal");
     if (d){ const bin = atob(d.split(",")[1]); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return await decodeImage(u, d.slice(5, d.indexOf(";"))); }
     if (SEAL_IMG !== undefined) return SEAL_IMG;
     const r = await fetch(SEAL_SRC); if (!r.ok) throw new Error("no seal");
     SEAL_IMG = await decodeImage(new Uint8Array(await r.arrayBuffer()), "image/png"); return SEAL_IMG;
   } catch (e) { SEAL_IMG = null; return null; }
 }
-const sealURL = () => localStorage.getItem("lmef:seal") || SEAL_SRC;
+const sealURL = () => studioStorage.getItem("lmef:seal") || SEAL_SRC;
 function htmlLMEF(logo){
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>LMEF ${hesc(missionLabel())}</title><link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet"><style>body{margin:0;padding:24px;background:#EEF2F4}${LM_CSS}@media print{body{background:#fff;padding:0}.lm{box-shadow:none}}</style></head><body>${productHTML(logo)}</body></html>`;
 }
@@ -1258,15 +1258,15 @@ function bindLM(){
     if (L.pdfCsv !== false) setTimeout(() => { download(csvBlob(), name + "_database.csv"); toast("Downloaded the PDF and the database CSV"); }, 600);
   };
   $("lmDocx").onclick = async () => { keepLMEFForVerify(); download(await docxLMEF(await loadLogo(), await loadSeal()), base() + ".docx"); };
-  const showSealRow = () => { $("lmSealRow").hidden = (L.pdfFmt || "legacy") !== "legacy"; const has = !!localStorage.getItem("lmef:seal"); $("lmSealState").textContent = has ? "your image" : "Space Force seal"; $("lmSealClear").hidden = !has; renderPreview(); };
+  const showSealRow = () => { $("lmSealRow").hidden = (L.pdfFmt || "legacy") !== "legacy"; const has = !!studioStorage.getItem("lmef:seal"); $("lmSealState").textContent = has ? "your image" : "Space Force seal"; $("lmSealClear").hidden = !has; renderPreview(); };
   $("lmSeal").onchange = async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     if (f.size > 1.5e6){ toast("Use an image under 1.5 MB"); return; }
     const url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-    try { localStorage.setItem("lmef:seal", url); toast("Image saved on this computer for the legacy header"); } catch (err) { toast("Couldn't save the image (browser storage is full)"); }
+    try { studioStorage.setItem("lmef:seal", url); toast("Image saved on this computer for the legacy header"); } catch (err) { toast("Couldn't save the image (browser storage is full)"); }
     showSealRow();
   };
-  $("lmSealClear").onclick = () => { localStorage.removeItem("lmef:seal"); showSealRow(); };
+  $("lmSealClear").onclick = () => { studioStorage.removeItem("lmef:seal"); showSealRow(); };
   showSealRow();
   $("lmHtml").onclick = async () => keepLMEFForVerify() || download(new Blob([htmlLMEF(await loadLogo())], { type:"text/html" }), base() + ".html");
   $("lmXlsx").onclick = async () => keepLMEFForVerify() || download(xlsxLMEF(await loadLogo()), base() + ".xlsx");

@@ -74,7 +74,7 @@ STANDALONE_JS = """<script>
     if (C) C.writeText = function(t){ var self = this; return orig ? orig.call(self, t).catch(function(){ return legacy(t); }) : legacy(t); };
   } catch (e) {}
   window.addEventListener("storage", function(e){
-    if (e.key !== "erwx:theme") return;
+    if (e.key !== "er-forecast-studio/erwx:theme") return;
     if (e.newValue === "light" || e.newValue === "dark") document.documentElement.setAttribute("data-theme", e.newValue); else document.documentElement.removeAttribute("data-theme");
     window.dispatchEvent(new Event("themechange"));
   });
@@ -147,7 +147,7 @@ function show(tab){
   } else if (brief) frames[tab].contentWindow.postMessage({ erwxBrief:true }, "*");
   for (var k in frames) frames[k].className = k === tab ? "on" : "";
   document.getElementById("msg").style.display = "none";
-  try { localStorage.setItem("erwx:lastTab", tab); } catch (e) {}
+  try { studioStorage.setItem("erwx:lastTab", tab); } catch (e) {}
   history.replaceState(null, "", "#" + tab);
 }
 window.addEventListener("message", function(e){ if (e.data && e.data.erwxTab) show(e.data.erwxTab); if (e.data && e.data.erwxWorkspace) openWs(); });
@@ -160,12 +160,12 @@ var wsHandle = null;
 function chosen(){ return [].slice.call(document.querySelectorAll("#ws [data-tool]")).filter(function(c){ return c.checked; }).map(function(c){ return c.dataset.tool; }); }
 function openWs(){ document.getElementById("ws").hidden = false; document.getElementById("wsInfo").textContent = wsHandle ? "Linked to " + wsHandle.name + " for this session: Save writes straight to it." : ""; }
 function closeWs(){ document.getElementById("ws").hidden = true; }
-function initialsNow(){ try { var p = JSON.parse(localStorage.getItem("planfx:v1:prefs") || "{}"); return (p.initials || "").toUpperCase(); } catch (e) { return ""; } }
+function initialsNow(){ try { var p = JSON.parse(studioStorage.getItem("planfx:v1:prefs") || "{}"); return (p.initials || "").toUpperCase(); } catch (e) { return ""; } }
 function collect(){
   var tools = chosen(), data = {};
-  for (var i = 0; i < localStorage.length; i++){
-    var k = localStorage.key(i);
-    tools.forEach(function(t){ TOOLS[t].forEach(function(pre){ if (k.indexOf(pre) === 0) data[k] = localStorage.getItem(k); }); });
+  for (var i = 0; i < studioStorage.length; i++){
+    var k = studioStorage.key(i);
+    tools.forEach(function(t){ TOOLS[t].forEach(function(pre){ if (k.indexOf(pre) === 0) data[k] = studioStorage.getItem(k); }); });
   }
   return { kind:"erwx-workspace", version:1, savedAt:new Date().toISOString(), savedBy:initialsNow(), note:document.getElementById("wsNote").value.trim(), tools:tools, data:data };
 }
@@ -191,16 +191,34 @@ function applyWs(ws){
   if (!confirm("Open the workspace saved by " + (ws.savedBy || "someone") + " on " + when + "?\n\nThis replaces your current work in: " + tools.join(", ") + "." + (ws.note ? "\n\nNote: " + ws.note : ""))) return;
   /* keep personal settings from this computer */
   var keep = {};
-  for (var i = 0; i < localStorage.length; i++){ var k = localStorage.key(i); if (/:prefs$/.test(k)){ try { keep[k] = JSON.parse(localStorage.getItem(k)); } catch (e) {} } }
+  for (var i = 0; i < studioStorage.length; i++){ var k = studioStorage.key(i); if (/:prefs$/.test(k)){ try { keep[k] = JSON.parse(studioStorage.getItem(k)); } catch (e) {} } }
   var drop = [];
-  for (var j = 0; j < localStorage.length; j++){ var k2 = localStorage.key(j); tools.forEach(function(t){ TOOLS[t].forEach(function(pre){ if (k2.indexOf(pre) === 0) drop.push(k2); }); }); }
-  drop.forEach(function(k){ localStorage.removeItem(k); });
-  Object.keys(ws.data || {}).forEach(function(k){
-    if (!tools.some(function(t){ return TOOLS[t].some(function(pre){ return k.indexOf(pre) === 0; }); })) return;
-    var v = ws.data[k];
-    if (/:prefs$/.test(k) && keep[k]){ try { var o = JSON.parse(v); PERSONAL.forEach(function(f){ if (keep[k][f] !== undefined) o[f] = keep[k][f]; else delete o[f]; }); v = JSON.stringify(o); } catch (e) {} }
-    localStorage.setItem(k, v);
-  });
+  for (var j = 0; j < studioStorage.length; j++){ var k2 = studioStorage.key(j); tools.forEach(function(t){ TOOLS[t].forEach(function(pre){ if (k2.indexOf(pre) === 0) drop.push(k2); }); }); }
+  if (ws.version !== 1 || !ws.data || typeof ws.data !== "object" || Array.isArray(ws.data)) { alert("Invalid workspace data"); return; }
+  const incoming = new Map();
+  try {
+    for (const [key, raw] of Object.entries(ws.data)) {
+      if (!tools.some(t => TOOLS[t].some(pre => key.startsWith(pre)))) continue;
+      if (typeof raw !== "string") throw Error("Invalid value for " + key);
+      let value = raw;
+      if (/:prefs$/.test(key) && keep[key]) {
+        const obj = JSON.parse(raw);
+        PERSONAL.forEach(f => { if (keep[key][f] !== undefined) obj[f] = keep[key][f]; else delete obj[f]; });
+        value = JSON.stringify(obj);
+      }
+      incoming.set(key, value);
+    }
+  } catch (err) { alert("Workspace validation failed: " + err.message); return; }
+  const replace = ws.partial ? [...incoming.keys()] : [...new Set(drop.concat([...incoming.keys()]))];
+  const original = new Map(replace.map(k => [k, studioStorage.getItem(k)]));
+  try {
+    replace.forEach(k => studioStorage.removeItem(k));
+    incoming.forEach((value,k) => studioStorage.setItem(k,value));
+  } catch (err) {
+    replace.forEach(k => studioStorage.removeItem(k));
+    original.forEach((value,k) => { if (value !== null) studioStorage.setItem(k,value); });
+    alert("Import failed. Your previous drafts were restored."); return;
+  }
   /* reload the open tools so they pick up the new work */
   Object.keys(frames).forEach(function(t){ if (tools.indexOf(t) >= 0){ frames[t].srcdoc = PAGES[t]; } });
   document.getElementById("wsInfo").textContent = "Opened the workspace from " + (ws.savedBy || "someone") + " (" + when + ")." + (ws.note ? " Note: " + ws.note : "");
@@ -220,7 +238,7 @@ document.getElementById("wsClose").onclick = closeWs;
 document.getElementById("ws").addEventListener("click", function(e){ if (e.target.id === "ws") closeWs(); });
 document.addEventListener("keydown", function(e){ if (e.key === "Escape") closeWs(); });
 document.getElementById("wsFile").onchange = function(e){ var f = e.target.files[0]; if (!f) return; f.text().then(function(t){ try { applyWs(JSON.parse(t)); } catch (x) { alert("Couldn't read that file."); } }); e.target.value = ""; };
-var start = (location.hash || "").slice(1); if (!PAGES[start.replace("#brief", "")]){ try { start = localStorage.getItem("erwx:lastTab") || "planning"; } catch (e) { start = "planning"; } }
+var start = (location.hash || "").slice(1); if (!PAGES[start.replace("#brief", "")]){ try { start = studioStorage.getItem("erwx:lastTab") || "planning"; } catch (e) { start = "planning"; } }
 show(start);
 </script>
 </body>
@@ -230,7 +248,7 @@ show(start);
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=os.environ.get("PAGES_BASE", "https://cyclonecizek.github.io/ERPlanningForecast/"))
+    ap.add_argument("--base", default=os.environ.get("PAGES_BASE", "https://cyclonecizek.github.io/ERForecastStudio/"))
     ap.add_argument("--out", default=os.path.join(DOCS, "ER_Weather_Tools.html"))
     a = ap.parse_args()
     base = a.base if a.base.endswith("/") else a.base + "/"
@@ -240,7 +258,7 @@ def main():
     seal_uri = "data:image/png;base64," + base64.b64encode(open(seal_path, "rb").read()).decode() if os.path.exists(seal_path) else ""
     pages = {key: page_html(fname, base, logo_uri, seal_uri) for key, fname, _ in PAGES if os.path.exists(os.path.join(DOCS, fname))}
     built = datetime.now(timezone.utc).strftime("%d %b %Y %H%MZ")
-    out = (LAUNCHER.replace("__PAGES__", json.dumps(pages).replace("</", "<\\/"))
+    out = (LAUNCHER.replace("<head>", "<head><script>" + open(os.path.join(DOCS, "studio-storage.js"), encoding="utf-8").read() + "</script>", 1).replace("__PAGES__", json.dumps(pages).replace("</", "<\\/"))
            .replace("__LOGO__", logo_uri).replace("__BUILT__", built).replace("__BASE__", base))
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(out)

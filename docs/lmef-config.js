@@ -35,8 +35,8 @@ const RISK_AUTO = ["Low", "Moderate", "High"];
    GOES >=10 MeV flux in pfu that raises the level to at least the one given, within 12 h of the window). */
 const SOLAR_KEY = "lmef:solarc";
 const SOLAR_ROWS = [10, 20, 30, 40, 50, 60, 70, 80, 90, 99];
-function solarList(){ try { const v = JSON.parse(localStorage.getItem(SOLAR_KEY) || "[]"); return Array.isArray(v) ? v.filter(t => t && t.id && t.rows) : []; } catch (e) { return []; } }
-function solarSave(list){ try { localStorage.setItem(SOLAR_KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable */ } }
+function solarList(){ try { const v = JSON.parse(studioStorage.getItem(SOLAR_KEY) || "[]"); return Array.isArray(v) ? v.filter(t => t && t.id && t.rows) : []; } catch (e) { return []; } }
+function solarSave(list){ try { studioStorage.setItem(SOLAR_KEY, JSON.stringify(list)); } catch (e) { /* storage unavailable */ } }
 const solarGet = id => id ? solarList().find(t => t.id === id) || null : null;
 function solarBlank(name){
   const rows = {}; SOLAR_ROWS.forEach(r => rows[r] = ["Low", "Low", "Low"]);
@@ -104,8 +104,8 @@ function guessProfile(provider, name, vehicle){
   return { provider:prov, profile:prof };
 }
 const LS2 = {
-  get(d){ try { const v = localStorage.getItem(LMK); return v ? JSON.parse(v) : d; } catch (e){ return d; } },
-  set(v){ try { localStorage.setItem(LMK, JSON.stringify(v)); } catch (e){ /* storage unavailable */ } },
+  get(d){ try { const v = studioStorage.getItem(LMK); return v ? JSON.parse(v) : d; } catch (e){ return d; } },
+  set(v){ try { studioStorage.setItem(LMK, JSON.stringify(v)); } catch (e){ /* storage unavailable */ } },
 };
 const L = Object.assign({ mission:"", vehicle:"Falcon 9", pad:"slc40", windows:null, discussion:"", next:"As Required", days:[], missionId:"",
   liftoff:{ h:200, kind:"peak", op:">", v:30, unit:"kt" }, ftp:false, risks:null, recovery:[] }, LS2.get({}));

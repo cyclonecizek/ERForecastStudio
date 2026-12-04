@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script src="studio-storage.js?v=79edff72f6"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TAF Generator</title>
+<title>ER Forecast Studio | TAF Generator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=optional" rel="stylesheet">
@@ -156,14 +157,14 @@ details.cfg > summary .sum{ font-weight:400; color:var(--ink-2); font-size:13.5p
 </style>
 <script>
 /* color theme shared by all pages: auto (follow the system), light or dark */
-(function(){ var t; try { t = localStorage.getItem("erwx:theme"); } catch (e) {} if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); })();
+(function(){ var t; try { t = studioStorage.getItem("erwx:theme"); } catch (e) {} if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); })();
 document.addEventListener("DOMContentLoaded", function(){
   var cur = function(){ return document.documentElement.getAttribute("data-theme") || "auto"; };
   var mark = function(){ document.querySelectorAll(".theme [data-th]").forEach(function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-th") === cur()); }); };
   document.querySelectorAll(".theme [data-th]").forEach(function(b){ b.addEventListener("click", function(){
     var t = b.getAttribute("data-th");
     if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
-    try { localStorage.setItem("erwx:theme", t); } catch (e) {}
+    try { studioStorage.setItem("erwx:theme", t); } catch (e) {}
     mark(); window.dispatchEvent(new Event("themechange"));
   }); });
   mark();
@@ -172,7 +173,7 @@ document.addEventListener("DOMContentLoaded", function(){
 <style>.srcbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px}.srcbar .mut{color:var(--ink-3);font-size:12.5px}</style>
 </head>
 <body>
-<nav class="pagenav" aria-label="Products"><a href="./">Planning forecast</a><a href="taf.html" aria-current="page">TAF generator</a><a href="mwp.html" data-page="mwp">Mission weather (MWP)</a><a href="marine.html" data-page="marine">Marine</a><a href="burn.html">Burn forecasts</a><a href="exposure.html">Exposure forecasts</a><a href="lmef.html">Launch forecast (LMEF)</a><a href="verify.html">Verification</a><span class="navsp"></span><a class="offl" href="ER_Weather_Tools.html" download title="One file with all four tools, to open from your computer">Offline copy</a><span class="seg theme" role="group" aria-label="Color theme"><button type="button" data-th="auto">Auto</button><button type="button" data-th="light">Light</button><button type="button" data-th="dark">Dark</button></span></nav>
+<nav class="pagenav" aria-label="Products"><a href="./">Planning forecast</a><a href="taf.html" aria-current="page">TAF generator</a><a href="mwp.html" data-page="mwp">Mission weather (MWP)</a><a href="marine.html" data-page="marine">Marine</a><a href="burn.html">Burn forecasts</a><a href="exposure.html">Exposure forecasts</a><a href="lmef.html">Launch forecast (LMEF)</a><a href="verify.html">Verification</a><span class="navsp"></span><a class="offl" href="ER_Weather_Tools.html" download title="One file with all eight tools, to open from your computer">Offline copy</a><span class="seg theme" role="group" aria-label="Color theme"><button type="button" data-th="auto">Auto</button><button type="button" data-th="light">Light</button><button type="button" data-th="dark">Dark</button></span></nav>
 <header class="top">
   <div class="tbrand"><img class="unitlogo" src="45ws-logo.png" alt="45th Weather Squadron" onerror="this.remove()"><div>
     <h1>TAF generator</h1>
@@ -230,7 +231,9 @@ document.addEventListener("DOMContentLoaded", function(){
   </div>
 </main>
 <div class="toast" id="toast"></div>
-<script src="guidance.js?v=baf30cc0a6"></script>
+<script src="taf-parser.js?v=58735c3ae3"></script>
+<script src="wind.js?v=59d591e666"></script>
+<script src="guidance.js?v=888da43c12"></script>
 <script>
 "use strict";
 /* ============================================================
@@ -247,10 +250,7 @@ let SITE = null, SI = 0;
 const $ = id => document.getElementById(id);
 const LSK = "taffx:v1";
 const LSD = () => `taffx:v1:draft:${SITE ? SITE.stn : "KCOF"}`;
-const store = {
-  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
-};
+const store = draftStore;
 const DEMO = /[?&]demo=1\b/.test(location.search) || !!(typeof window !== "undefined" && window.FORCE_DEMO);
 const DEF = {
   tsPrev:50, tsTempo:20, popPrev:60, popTempo:30, vcsh:15,
@@ -485,6 +485,7 @@ function buildTAF(){
    ============================================================ */
 const WX_RE = /^(\+|-|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PY|PO|SQ|FC|SS|DS)*$/;
 function lint(txt){
+  if (txt.trim() && !parseTAF(txt, new Date(S.start || Date.now()))) return [{lvl:"err", msg:"Check the station and UTC validity period."}];
   const out = [], add = (lvl, msg) => out.push({ lvl, msg });
   const tok = txt.replace(/=/g, " ").trim().split(/\s+/).filter(Boolean);
   if (!tok.length){ add("err", "The TAF is empty."); return out; }
@@ -558,7 +559,7 @@ function fitTaf(){ const ta = $("taf"); ta.rows = Math.max(6, ta.value.split("\n
 /* consistency with the planning forecast: thunder in the TAF against the planning lightning chance at the
    nearest planning point (from this browser's planning forecast, saved in the last 48 hours) */
 function tafCross(txt){
-  let rec = null; try { rec = JSON.parse(localStorage.getItem("erwx:for:v1") || "null"); } catch (e) { rec = null; }
+  let rec = null; try { rec = JSON.parse(studioStorage.getItem("erwx:for:v1") || "null"); } catch (e) { rec = null; }
   if (!rec || rec.v !== 1 || Date.now() - rec.saved > 48*H || !SITE) return [];
   let near = null; for (const [id, p] of Object.entries(rec.sites || {})){ const d = kmBetween(SITE.lat, SITE.lon, p.lat, p.lon); if (!near || d < near.d) near = { p, d }; }
   if (!near || near.d > 65) return [];

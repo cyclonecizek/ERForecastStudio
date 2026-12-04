@@ -368,7 +368,9 @@ def ltg_rows(kind, a, b):
             mid = a + (b - a) / 2
             return ltg_rows(kind, a, mid) + ltg_rows(kind, mid, b)
         raise
-    return rows if isinstance(rows, list) else []
+    if not isinstance(rows, list):
+        raise ValueError("Unexpected lightning response")
+    return rows
 
 
 def lightning_hour(store, t):
@@ -859,8 +861,9 @@ def score():
         k = t.strftime("%Y%m%d")
         if k not in days:
             days[k] = load(os.path.join(OUT, "stats", k + ".json"), {"date": t.strftime("%Y-%m-%d"), "s": {}})
-        return days[k]["s"]
+        return days[k]
 
+    updates = []
     n_pairs = 0
     for fn in sorted(os.listdir(pend)) if os.path.isdir(pend) else []:
         if not fn.endswith(".json.gz"):
@@ -883,11 +886,19 @@ def score():
                 if now - t > 72 * H:
                     scored.add(k); changed = True
                 continue
-            if not (od["done"]["winds"][t.hour] or od["done"]["metar"][t.hour]) and now - t < 48 * H:
-                continue
-            st = stats_for(t)
+            day = stats_for(t)
+            st = day["s"]
+            # The pair counts and their completion masks live in the same atomic file.
+            # A retry can safely replay a day even after an interrupted archive update.
+            batch = day.setdefault("processed", {}).setdefault(fn, {}).setdefault(str(k), {})
             for pid in POINTS:
                 ev = obs_events(od["points"].get(pid, {}), t.hour)
+                mask = batch.get(pid, 0)
+                fresh = {field for bit, field in enumerate(CONT + PROB)
+                         if ev[field] is not None and not mask & (1 << bit)}
+                if not fresh:
+                    continue
+                batch[pid] = mask | sum(1 << bit for bit, field in enumerate(CONT + PROB) if field in fresh)
                 for sid, per in doc["sources"].items():
                     fc = per.get(pid)
                     if not fc:
@@ -895,7 +906,7 @@ def score():
                     band = band_of(k)
                     for f in CONT:
                         fv, ov = (fc.get(f) or [None] * (k + 1))[k] if fc.get(f) else None, ev[f]
-                        if fv is None or ov is None:
+                        if fv is None or f not in fresh:
                             continue
                         e = ((fv - ov + 540) % 360) - 180 if f == "d" else fv - ov
                         a = st.setdefault(f"{pid}|{f}|{band}|{sid}", [0, 0.0, 0.0, 0.0])
@@ -903,22 +914,28 @@ def score():
                         n_pairs += 1
                     for f in PROB:
                         fv, ov = (fc.get(f) or [None] * (k + 1))[k] if fc.get(f) else None, ev[f]
-                        if fv is None or ov is None:
+                        if fv is None or f not in fresh:
                             continue
                         b = min(9, int(fv * 10))
                         a = st.setdefault(f"{pid}|{f}|{band}|{sid}", [0, 0.0, 0.0, 0.0] + [0, 0.0, 0.0] * 10)
                         a[0] += 1; a[1] += (fv - ov) ** 2; a[2] += fv; a[3] += ov
                         a[4 + 3 * b] += 1; a[5 + 3 * b] += fv; a[6 + 3 * b] += ov
                         n_pairs += 1
-            scored.add(k); changed = True
+            # Keep the lead open past the observation collector's 48-hour backfill.
+            if now - t >= 72 * H:
+                scored.add(k); changed = True
         if len(scored) >= doc.get("lead_h", LEAD_H) + 1 or now - issue > timedelta(days=10):
-            os.remove(path)
-            LOG(f"score: {fn} complete, removed")
+            updates.append((path, None))
         elif changed:
             doc["scored"] = sorted(scored)
-            save(path, doc, gz=True)
+            updates.append((path, doc))
     for k, d in days.items():
         save(os.path.join(OUT, "stats", k + ".json"), d)
+    for path, doc in updates:
+        if doc is None:
+            os.remove(path)
+        else:
+            save(path, doc, gz=True)
     LOG(f"score: {n_pairs} forecast/observation pairs")
     return n_pairs
 

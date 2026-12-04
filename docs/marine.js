@@ -11,7 +11,7 @@ const $ = id => document.getElementById(id);
 const DEMO = /[?&]demo=1\b/.test(location.search) || !!window.FORCE_DEMO;
 const LSK = "marinefx:v1";
 const esc = s => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const store = { get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* full */ } } };
+const store = draftStore;
 const NM_KM = 1.852;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r1 = v => v == null ? null : Math.round(v*10)/10;
